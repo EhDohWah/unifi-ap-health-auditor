@@ -1,0 +1,18 @@
+//! Discovery and data collection for UniFi AP Health Auditor.
+//!
+//! This is the only crate that opens network sockets. It implements the
+//! `Collector` trait from `auditor-core` once per data source:
+//!
+//! - LAN discovery on UDP 10001 (milestone M2)
+//! - the official Integration API (M4)
+//! - the legacy controller API (M8)
+//! - the SSH collector (M11)
+//!
+//! Rules for this crate:
+//!
+//! - Read-only. The HTTP wrapper exposes `get` and nothing else. The single
+//!   exception is the legacy API login `POST`, in its own function.
+//! - SSH commands come only from a closed `enum`. No function accepts a command
+//!   as a string.
+//! - Every byte from the network is untrusted: cap sizes, check bounds, and
+//!   never panic on bad input.

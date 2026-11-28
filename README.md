@@ -2,7 +2,7 @@
 
 Cross-platform desktop and CLI tool that discovers UniFi access points, audits their hardware, firmware and Wi-Fi health, and gives each AP a keep, monitor or replace verdict with the evidence behind it. Built in Rust, with a native GPUI desktop app.
 
-> **Status:** planning. The specification is complete; the code starts at milestone M0.
+> **Status:** in development. Milestone M0 (scaffold) is done; next is M1 (core types and reference DB). Nothing is usable yet.
 
 ## Why
 
@@ -30,6 +30,37 @@ First target models: UAP-AC-Pro, UAP-AC-Lite, U6 Lite and U7 Lite.
 
 The tool is read-only by design. It sends only HTTP GET requests (plus one login request for the legacy API), runs only a fixed list of read-only SSH commands, and never adopts, reboots, upgrades or reconfigures a device. Credentials are kept in the OS keychain, never in files.
 
+## Building
+
+Requires Rust 1.92 or later, stable toolchain.
+
+```bash
+cargo build
+```
+
+```bash
+cargo run -p auditor-cli -- --help
+```
+
+Checks that CI runs on every push and pull request:
+
+```bash
+cargo fmt --check
+```
+
+```bash
+cargo clippy --all-targets -- -D warnings
+```
+
+```bash
+cargo test
+```
+
+## Branches
+
+- `main` holds released code. Each release is a tag on `main`.
+- `dev` is where development happens. Open pull requests against `dev`.
+
 ## Documentation
 
 - [`docs/SPEC.md`](docs/SPEC.md): the implementation specification and source of truth
@@ -38,7 +69,14 @@ The tool is read-only by design. It sends only HTTP GET requests (plus one login
 
 ## Licence
 
-Dual-licensed under MIT OR Apache-2.0. The licence files are added in milestone M0.
+Licensed under either of
+
+- Apache License, Version 2.0 ([`LICENSE-APACHE`](LICENSE-APACHE))
+- MIT licence ([`LICENSE-MIT`](LICENSE-MIT))
+
+at your option.
+
+Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion in this work by you, as defined in the Apache-2.0 licence, shall be dual licensed as above, without any additional terms or conditions.
 
 ## Disclaimer
 

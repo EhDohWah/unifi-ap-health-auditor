@@ -1,0 +1,23 @@
+[package]
+name = "auditor-cli"
+description = "apaudit: the command-line front end of UniFi AP Health Auditor."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "apaudit"
+path = "src/main.rs"
+
+# A front end depends on all three library crates and holds no business logic.
+[dependencies]
+auditor-core.workspace = true
+auditor-collect.workspace = true
+auditor-store.workspace = true
+clap.workspace = true
+
+[lints]
+workspace = true

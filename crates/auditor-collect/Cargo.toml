@@ -1,0 +1,15 @@
+[package]
+name = "auditor-collect"
+description = "Discovery and read-only data collectors for UniFi AP Health Auditor: UDP 10001 discovery, controller APIs and SSH."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+auditor-core.workspace = true
+
+[lints]
+workspace = true

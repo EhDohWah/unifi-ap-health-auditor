@@ -1,0 +1,15 @@
+[package]
+name = "auditor-core"
+description = "Domain types, reference database, checks, scoring and reports for UniFi AP Health Auditor. Performs no network or disk IO."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+# No dependency on another workspace crate, ever (see docs/SPEC.md, Dependency rules).
+[dependencies]
+
+[lints]
+workspace = true

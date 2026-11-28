@@ -1,0 +1,4 @@
+# unwrap and expect are denied in the workspace lints (Cargo.toml).
+# Tests may still use them: a failing unwrap in a test is a failing test.
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true

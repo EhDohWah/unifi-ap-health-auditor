@@ -1,0 +1,7 @@
+# Store text with LF line endings on every OS, so fixtures and snapshot
+# tests compare byte for byte on Windows CI too.
+* text=auto eol=lf
+
+# Recorded binary data (for example discovery packets) is never converted.
+*.bin binary
+*.pcap binary

@@ -1,0 +1,15 @@
+[package]
+name = "auditor-store"
+description = "SQLite audit history and OS keychain access for UniFi AP Health Auditor."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+auditor-core.workspace = true
+
+[lints]
+workspace = true

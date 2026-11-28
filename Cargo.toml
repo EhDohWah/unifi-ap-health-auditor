@@ -1,0 +1,34 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/auditor-core",
+    "crates/auditor-collect",
+    "crates/auditor-store",
+    "crates/auditor-cli",
+]
+
+# Shared package metadata. Each crate inherits these with `key.workspace = true`.
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.92"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/EhDohWah/unifi-ap-health-auditor"
+publish = false
+
+# Every dependency version lives here, once. Crates use `name.workspace = true`.
+[workspace.dependencies]
+auditor-core = { path = "crates/auditor-core" }
+auditor-collect = { path = "crates/auditor-collect" }
+auditor-store = { path = "crates/auditor-store" }
+
+clap = { version = "4.6.10", features = ["derive"] }
+
+# Project rules from CLAUDE.md, enforced by the compiler and clippy.
+# clippy.toml allows unwrap and expect inside tests.
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
