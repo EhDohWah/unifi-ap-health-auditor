@@ -9,7 +9,8 @@ Read-only audit tool for UniFi access points. It discovers APs, collects health 
 ## Status
 
 - Done: M0 Scaffold, M1 Core types and reference DB.
-- Next: M2 Discovery.
+- In progress: M2 Discovery. The code is done; waiting for the developer's hand test and the redacted fixtures from `apaudit discover --dump`.
+- Next: M3 Fixture capture.
 
 Update this section in the same change that finishes a milestone.
 
@@ -51,7 +52,7 @@ Before saying a milestone is done, run the first four and show their output. Nev
 
 ## Rules
 
-- Read-only: HTTP GET only (one legacy login POST, in its own function). SSH commands from the allowlist enum only. Never call adopt, remove, restart, upgrade, set-inform or any other action.
+- Read-only: HTTP GET only (one legacy login POST, in its own function). SSH commands from the allowlist enum only. UDP: only the two fixed discovery probes from the `Probe` enum. Never call adopt, remove, restart, upgrade, set-inform or any other action.
 - No unwrap or expect outside tests. No unsafe. The workspace lints in `Cargo.toml` enforce this; `clippy.toml` allows unwrap and expect in tests only. Never relax these lints.
 - Treat every byte from the network as untrusted: cap sizes, check bounds, never panic on bad input.
 - No secrets, real MACs, serials or IPs in code, logs, fixtures or commits.

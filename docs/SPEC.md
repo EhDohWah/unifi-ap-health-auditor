@@ -1,6 +1,6 @@
 # UniFi AP Health Auditor — Implementation Spec
 
-Version 1.1 · 28 November 2026 (M1: data model and reference database made precise)
+Version 1.2 · 29 November 2026 (M2: LAN discovery made precise)
 
 This is the source of truth for the project. The Claude Code prompts are in [`docs/PROMPT.md`](PROMPT.md), and the working rules for Claude are in [`CLAUDE.md`](../CLAUDE.md). Open questions that later milestones must settle are in [`docs/SPEC-ISSUES.md`](SPEC-ISSUES.md).
 
@@ -138,37 +138,67 @@ All paths sit under `https://{controller}/proxy/network/integration`. Paths and 
 
 ### LAN mode
 
-LAN mode speaks the Ubiquiti discovery protocol on UDP port 10001. The protocol is reverse-engineered and unofficial, so the parser must tolerate anything.
+LAN mode speaks the Ubiquiti discovery protocol on UDP port 10001. The protocol is reverse-engineered and unofficial, so the parser must tolerate anything. The parser and the scan live in `auditor-collect` (module `discovery`); the scan returns `DiscoveredDevice` values, a type in `auditor-core` (module `discovery`) so that the merge (M6) can use it. LAN discovery is not a `Collector`.
 
-- For every active IPv4 interface with a private address, bind a UDP socket and send the 4-byte probe `01 00 00 00` to the interface broadcast address, port 10001. Send the v2 probe `02 08 00 00` 200 ms later.
-- Listen for replies for 3 seconds (configurable). Repeat replies from the same MAC update the existing record.
-- A reply is a 4-byte header (version, command, 2-byte big-endian payload length) followed by TLV records: 1-byte type, 2-byte big-endian length, value.
+Which interfaces are probed:
+
+- One socket per IPv4 address on an interface that is up, not loopback and not point-to-point, where the address is private (RFC 1918: 10/8, 172.16/12, 192.168/16) and the network is /30 or larger, so it has a broadcast address. Virtual interfaces (VPN, Docker, Hyper-V) that pass these rules are probed too; that is harmless.
+- `--interface <NAME>` (repeatable, letter case ignored) limits the scan to the named interfaces. An unknown name, or a named interface that fails the rules, is an error that says why.
+- The interface list comes from the `if-addrs` crate.
+
+Probing and listening:
+
+- Each socket binds to its address, port 0, with `SO_BROADCAST`. It sends the 4-byte probe `01 00 00 00` to the subnet broadcast address, port 10001, and the v2 probe `02 08 00 00` 200 ms later. The tool never listens on port 10001.
+- All interfaces are probed at once. The scan listens for `--timeout` seconds (1 to 30, default 3), counted from the first probe.
+- Windows Defender Firewall lets unicast replies to a broadcast in for 3 seconds only. With a longer timeout, the scan sends both probes again every 2.5 seconds, but only when the whole pair fits before the deadline. The socket is read the whole time, including the 200 ms between the two probes.
+- An error before the first probe is sent (no socket, no broadcast, the first send failing) means the interface could not start. A later error stops that interface's sending or receiving, keeps what it found, and becomes a warning.
+- On Windows, a receive can report an earlier ICMP "port unreachable" as a connection reset; that error is ignored.
+
+A reply is a 4-byte header (version, command, 2-byte big-endian payload length) followed by TLV records: 1-byte type, 2-byte big-endian length, value. Only these headers are replies: version 1 command 0, and version 2 commands 6, 9 and 11. The records end at the declared payload length, or at the end of the datagram if that comes first.
 
 | Type | Meaning | Decoded as |
 | --- | --- | --- |
 | `0x01` | MAC address | 6 bytes |
-| `0x02` | MAC and IPv4 address | 6 + 4 bytes, may repeat |
-| `0x03` | Firmware string | UTF-8 |
-| `0x0A` | Uptime | u32 seconds, big-endian |
-| `0x0B` | Hostname | UTF-8 |
-| `0x0C` | Platform (short model code) | UTF-8 |
-| `0x0D` | ESSID | UTF-8 |
-| `0x13` | Serial | bytes, shown as hex |
-| `0x14` | Full model name | UTF-8 |
-| `0x17` | Is factory default | 1 byte, non-zero = true |
+| `0x02` | MAC and IPv4 address | 10 bytes (MAC then IPv4), or 4 bytes (IPv4 only); may repeat |
+| `0x03` | Full firmware build string | text |
+| `0x0A` | Uptime | 4 bytes: u32 seconds, big-endian |
+| `0x0B` | Hostname | text |
+| `0x0C` | Platform (short model code) | text |
+| `0x0D` | ESSID | text |
+| `0x13` | MAC address (a third MAC field; not a serial number) | 6 bytes |
+| `0x14` | Model (v1 replies) | text |
+| `0x15` | Model (v2 replies) | text |
+| `0x16` | Short firmware version (v2 replies) | text |
+| `0x17` | Factory default | 1 or 4 bytes, big-endian: 1 = factory default, 0 = set up by a controller; other values are unknown |
 
 Parser rules:
 
-- Unknown types are skipped by their length and kept as raw bytes for debugging.
-- A length that runs past the end of the packet ends parsing and returns what was decoded so far. The parser never panics and never indexes without a bounds check.
-- Text is decoded lossily, trimmed and capped at 256 characters.
+- A known type whose value has an unexpected length, and every type not in the table, is kept as an unknown record with its raw bytes for debugging.
+- A length that runs past the end of the packet ends parsing and returns what was decoded so far. One or two leftover bytes are ignored. The parser never panics and never indexes without a bounds check.
+- A reply without a MAC is dropped. The device key is the `0x01` MAC, else the first `0x02` MAC, else the `0x13` MAC. Every distinct MAC and IPv4 address is kept.
+- Text is decoded lossily as UTF-8. NUL bytes are removed, the text is trimmed, control characters are replaced with U+FFFD (so no terminal escape reaches the screen), and the result is capped at 256 characters. Empty text counts as absent and never replaces an earlier value.
+- A later record of the same type wins within one reply. A repeat reply from the same MAC (another probe, the other protocol version, another interface) merges into the existing record: each single value takes the newer one when the newer reply has it, and the lists keep every distinct entry.
+- The address shown for a device is the first `0x02` address inside the receiving interface's subnet, else the first `0x02` address, else the address the reply came from.
+- Caps: a 65,536-byte receive buffer; at most 1,024 devices per scan; per device at most 16 distinct MACs, 16 distinct IPv4 addresses and 64 distinct unknown records of at most 64 bytes each (repeats never count against a cap). Replies beyond the device cap are counted and reported once.
+- Messages on stderr never include MACs, IP addresses or packet bytes.
 
-The [nmap `ubiquiti-discovery` script](https://svn.nmap.org/nmap/scripts/ubiquiti-discovery.nse) and the Rust project [galiehneh/ubnt-discovery](https://github.com/galiehneh/ubnt-discovery) are the references for packet layout. Read them for interoperability and write the parser from scratch.
+Fixtures: a hidden `apaudit discover --dump` prints each device's first v1 and first v2 reply as one line of hex, redacted. Raw replies are kept only for `--dump`, cut to their declared length, and only up to 4 KiB each. Redaction keeps every length, so the redacted reply parses the same way:
+
+- MAC records (`0x01`, `0x05`, `0x13`, the MAC half of `0x02`) get the label `00:00:5e:00:53:NN` (RFC 7042), and address records (`0x02`, `0x04`) `192.0.2.NN` (RFC 5737). The all-zero and all-ones MACs and addresses are kept. At most 254 distinct MACs and 254 addresses get labels of their own; any more share the one ending in 255.
+- Hostnames, ESSIDs and user names (`0x06`) become `x` characters.
+- Text and unknown records are searched for every known MAC and address. Uptime and factory-default values are kept.
+- Bytes after the last complete record become `x`; a cut-off record keeps its 3-byte header.
+- Every reply is read once before any is redacted, so the same MAC or address gets the same label everywhere in a dump.
+
+The developer runs it on the real network and saves the output as a `.hex` file in `fixtures/discovery/`; a test parses every such file and checks that it holds only documentation addresses.
+
+The [nmap `ubiquiti-discovery` script](https://svn.nmap.org/nmap/scripts/ubiquiti-discovery.nse), the Rust project [galiehneh/ubnt-discovery](https://github.com/galiehneh/ubnt-discovery) and Wireshark's UBDP dissector (`epan/dissectors/packet-ubdp.c`) are the references for packet layout. nmap and Wireshark are GPL-licensed: take facts only and write the parser from scratch.
 
 ### Merge
 
 - A device seen in both modes becomes one record, with controller fields taking priority.
 - A device seen only on the LAN is listed as "not adopted by this controller". It is assessed on lifecycle checks alone, with Low confidence.
+- Discovery alone cannot tell whether a device is adopted by this controller: its `0x17` flag only says factory default or set up by some controller.
 
 ## Data collection
 
@@ -533,7 +563,7 @@ Lifecycle status comes from Ubiquiti's [Vintage and Legacy Products](https://hel
 ### Model matching
 
 - A source reports a model as free text. Matching trims surrounding spaces, ignores letter case, and compares against `sku`, `display_name` and `aliases`. Names are unique (see File rules), so a match is never ambiguous.
-- The alias lists must be filled from real devices: record what the Integration API `model` field, the legacy API and discovery type `0x0C` each report for all four models. Until then the aliases hold only Ubiquiti's own product names. Ubiquiti's firmware download folder `U7PG2` serves both the AC Pro and the AC Lite, so a device code like it must be confirmed on real devices before it becomes an alias.
+- The alias lists must be filled from real devices: record what the Integration API `model` field, the legacy API and discovery types `0x0C`, `0x14` and `0x15` each report for all four models. Until then the aliases hold only Ubiquiti's own product names. Ubiquiti's firmware download folder `U7PG2` serves both the AC Pro and the AC Lite, so a device code like it must be confirmed on real devices before it becomes an alias.
 - No match produces finding LC-08 and the raw string is shown, so the user can report it.
 
 ### Updates
@@ -552,14 +582,14 @@ The CLI ships first and stays the reference front end; the desktop app presents 
 
 | Command | Does |
 | --- | --- |
-| `apaudit discover` | Probes the LAN on UDP 10001 and prints model, IP, MAC, firmware, uptime and adoption state. Options: `--timeout`, `--interface`. |
+| `apaudit discover` | Probes the LAN on UDP 10001 and prints name, model, platform, IP, MAC, firmware, uptime and factory-default state for each device that answers. Options: `--timeout <SECONDS>` (1 to 30, default 3), `--interface <NAME>` (repeatable). |
 | `apaudit sites --controller <url>` | Lists the controller's sites. |
 | `apaudit audit --controller <url> --site <name>` | Runs the full pipeline and prints one row per AP: name, model, score, verdict, confidence, top finding. Options: `--json <file>`, `--csv <file>`, `--no-lan`, `--fail-on monitor\|replace`. |
 | `apaudit explain <check-id>` | Prints what a check measures, its thresholds and its rule-out steps. |
 | `apaudit refdb show` and `apaudit refdb check` | `show` prints every model. `check` validates the data and prints how long ago each entry was reviewed, with a warning on stderr for anything over 90 days. |
 
 - The API key is read from the `UNIFI_API_KEY` environment variable, or prompted for without echo. It is never accepted as a command-line argument.
-- Exit code 0 means the command ran. With `--fail-on`, exit code 2 means at least one AP reached that verdict. Exit code 1 is an error, including a mistake on the command line (clap's own code for that, 2, is not used). `--help` and `--version` exit 0. `refdb check` exits 0 when the data is valid, even if stale, and 1 when it is invalid.
+- Exit code 0 means the command ran. With `--fail-on`, exit code 2 means at least one AP reached that verdict. Exit code 1 is an error, including a mistake on the command line (clap's own code for that, 2, is not used). `--help` and `--version` exit 0. `refdb check` exits 0 when the data is valid, even if stale, and 1 when it is invalid. `discover` exits 0 when the scan ran, even if no device answered, and 1 when no interface can be probed, no interface could start, or an option is wrong.
 - Output goes to stdout as a table by default and as JSON with `--format json`. Diagnostics go to stderr.
 
 ### Desktop app (v0.2)
@@ -610,6 +640,7 @@ The tool is read-only by construction, and credentials never touch disk in plain
 - The HTTP client wrapper in `auditor-collect` exposes `get` and nothing else. The one exception is the legacy API login `POST`, which lives in its own function and is the only non-GET request in the codebase.
 - The Integration API offers adopt, remove, restart and port actions. No code path may call them. A test greps the collector sources for other HTTP verbs and fails the build if one appears.
 - SSH commands come from a closed `enum` with a fixed string per variant. No function accepts a command as a string.
+- The only UDP datagrams the tool sends are the two fixed 4-byte discovery probes, from a closed `enum`, to port 10001 at the broadcast address of a qualifying interface. No function sends caller-supplied bytes.
 - The tool never sends `set-inform`, never reboots, never upgrades and never writes configuration.
 
 ### Credentials
@@ -635,7 +666,7 @@ The tool is read-only by construction, and credentials never touch disk in plain
 
 - Logs record request paths and status codes, never headers, bodies or secrets.
 - SSH log evidence is stored as matched lines with two lines of context, not as full logs.
-- Inputs from the network (discovery packets, API JSON, SSH output) are untrusted: size-capped, bounds-checked and never interpolated into commands or HTML without escaping.
+- Inputs from the network (discovery packets, API JSON, SSH output) are untrusted: size-capped, bounds-checked and never interpolated into commands or HTML without escaping. Text from the network has its control characters replaced before it reaches a terminal.
 
 ## Tech stack and dependencies
 
@@ -647,7 +678,8 @@ The whole stack is Rust: the network and scoring crates, the CLI, and a native d
 | Async runtime | `tokio` | Standard runtime; UDP sockets, timers and concurrency limits built in |
 | HTTP | `reqwest` with `rustls` | No OpenSSL dependency, so cross-platform builds stay simple |
 | JSON and TOML | `serde`, `serde_json`, `toml` | Derive-based parsing with optional fields |
-| UDP discovery | `tokio::net::UdpSocket`, hand-written TLV parser | The protocol is tiny; no crate needed |
+| UDP discovery | `tokio::net::UdpSocket`, hand-written TLV parser | The protocol is tiny; no protocol crate needed |
+| Interface list | `if-addrs` | std and tokio cannot list interfaces with their netmasks. Adds one crate on every OS |
 | UniFi API client | Hand-written thin client over `reqwest` | Five GET endpoints. Existing Rust UniFi crates are young and unofficial, and a thin client keeps the read-only rule easy to audit |
 | SSH (v0.3) | `russh` | Pure Rust and async; host-key checking through its client handler |
 | CLI | `clap` with derive, `comfy-table` | Typed arguments, readable tables |
@@ -668,6 +700,8 @@ Checked while writing this spec, on 28 November 2026:
 - GPUI Kit documentation through Firecrawl and Context7 (`/longbridge/gpui-kit`): version 0.11.0, released 23 November 2026; the `DataTable` with a `TableDelegate`; async work with `cx.spawn` and `background_spawn`; and the note that `reqwest` needs a tokio runtime because GPUI's executors are not one.
 - `russh` documentation through Context7: `client::connect`, a `check_server_key` handler for host keys, then `channel_open_session`, `exec` and a `wait` loop for output and exit status.
 - UniFi Network API v11.0.97 through Firecrawl: endpoint paths and response fields used above.
+
+The test-only crates named in the Testing section (`proptest`, `wiremock`, `assert_cmd`, `insta`) are approved dev-dependencies, declared once in `[workspace.dependencies]`.
 
 Version numbers are absent except for GPUI Kit, which is still 0.x and may change its API between releases: pin it, and upgrade on purpose. Take the current stable release of each crate when the workspace is created, confirm its API through Context7, and commit `Cargo.lock`.
 
@@ -691,7 +725,8 @@ The scoring engine and the parsers are tested without a network; anything that n
 
 | Area | Method |
 | --- | --- |
-| TLV parser | Unit tests on recorded packets. Property tests with `proptest`: random and truncated bytes never panic. |
+| TLV parser | Unit tests on built and recorded packets (`fixtures/discovery/`). Property tests with `proptest`: random and truncated bytes never panic, and a redacted reply still parses and holds no original MAC or address. |
+| UDP scan | Interface selection is a pure function tested on fixed interface lists. The socket loop is tested against a fake device on 127.0.0.1. No test sends to a broadcast address. |
 | Checks and scoring | Table-driven unit tests, one per threshold boundary. Golden tests: fixture snapshot in, expected assessment JSON out. |
 | API clients | `wiremock` server replaying recorded JSON, including missing fields, unknown fields, paging, 401, 429 and timeouts. |
 | SSH collector | Parser tests on recorded command output per model. Connection logic behind a trait with a fake. |
@@ -731,7 +766,7 @@ Thirteen milestones, each sized for one working session and each ending with som
 
 1. **M0 Scaffold.** Cargo workspace, the four crates, licence files, README stub, `CLAUDE.md`, CI workflow with fmt, clippy and test.
 2. **M1 Core types and reference DB.** Domain types (except `DeviceEvent` and `LogMatch`), the TOML loader and its validation, seed data for four models, `apaudit refdb show` and `refdb check`.
-3. **M2 Discovery.** TLV parser with unit and property tests, UDP scan on private interfaces, `apaudit discover`.
+3. **M2 Discovery.** TLV parser with unit and property tests, the fixture redactor and `discover --dump`, UDP scan on private interfaces, `apaudit discover`.
 4. **M3 Fixture capture.** A hidden `apaudit capture` command that saves raw GET responses to `fixtures/` with secrets, MACs and IPs redacted. Run it against the real controller and commit the output.
 5. **M4 Integration API client.** The `Collector` trait, GET-only client, paging, optional fields, certificate pinning, `apaudit sites`. Tests replay the M3 fixtures.
 6. **M5 Checks and scoring.** `refdb/scoring.toml`, firmware version parsing, the v0.1 checks, category scores, confidence, verdict rules, `apaudit explain`, and the acceptance scenarios that need no history.
@@ -747,7 +782,8 @@ Thirteen milestones, each sized for one working session and each ending with som
 
 These points are not confirmed by an official source or a real device. Each one is resolved by a capture or a test on the real network, at the milestone shown.
 
-- [ ] Adopted APs may not answer UDP 10001 probes. If they stay silent, LAN mode finds only unadopted devices, which is still its main purpose. (M2)
+- [ ] Adopted APs may not answer UDP 10001 probes. If they stay silent, LAN mode finds only unadopted devices, which is still its main purpose. Settled by the M2 hand test: run `apaudit discover`, compare it with the controller's device list, and record per model whether it answered, which TLVs carry its model, and its `0x17` value. (M2)
+- [ ] Replies arrive unicast at the probe's source port, through the host firewall. Settled by the same hand test, on Windows. (M2)
 - [ ] The model string each source reports for the four models, to fill `aliases`. `U7PG2` is a firmware folder shared by the AC Pro and AC Lite, so it may not identify one model. (M3)
 - [ ] Seed values re-checked on the linked Ubiquiti pages before the v0.1 tag. First checked on 28 November 2026. (M6)
 - [ ] Where the controller's API key is created and whether it can be limited to read access. The tool must behave the same either way. (M3)
