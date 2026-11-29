@@ -10,6 +10,14 @@ publish.workspace = true
 
 # No dependency on another workspace crate, ever (see docs/SPEC.md, Dependency rules).
 [dependencies]
+chrono.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+toml.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
 
 [lints]
 workspace = true

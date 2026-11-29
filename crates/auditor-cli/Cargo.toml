@@ -17,7 +17,10 @@ path = "src/main.rs"
 auditor-core.workspace = true
 auditor-collect.workspace = true
 auditor-store.workspace = true
+anyhow.workspace = true
+chrono = { workspace = true, features = ["now"] }
 clap.workspace = true
+comfy-table.workspace = true
 
 [lints]
 workspace = true

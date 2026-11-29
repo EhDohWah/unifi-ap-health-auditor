@@ -2,7 +2,7 @@
 
 Cross-platform desktop and CLI tool that discovers UniFi access points, audits their hardware, firmware and Wi-Fi health, and gives each AP a keep, monitor or replace verdict with the evidence behind it. Built in Rust, with a native GPUI desktop app.
 
-> **Status:** in development. Milestone M0 (scaffold) is done; next is M1 (core types and reference DB). Nothing is usable yet.
+> **Status:** in development. Milestones M0 and M1 are done: `apaudit refdb show` and `apaudit refdb check` work. Next is M2 (LAN discovery). There is no audit yet.
 
 ## Why
 
@@ -42,6 +42,10 @@ cargo build
 cargo run -p auditor-cli -- --help
 ```
 
+```bash
+cargo run -p auditor-cli -- refdb show
+```
+
 Checks that CI runs on every push and pull request:
 
 ```bash
@@ -50,6 +54,10 @@ cargo fmt --check
 
 ```bash
 cargo clippy --all-targets -- -D warnings
+```
+
+```bash
+cargo clippy -p auditor-core --all-targets -- -D warnings
 ```
 
 ```bash
@@ -64,6 +72,7 @@ cargo test
 ## Documentation
 
 - [`docs/SPEC.md`](docs/SPEC.md): the implementation specification and source of truth
+- [`docs/SPEC-ISSUES.md`](docs/SPEC-ISSUES.md): open spec questions, grouped by milestone
 - [`docs/PROMPT.md`](docs/PROMPT.md): prompts for building the project with Claude Code
 - [`CLAUDE.md`](CLAUDE.md): working rules for Claude Code in this repository
 
