@@ -1,8 +1,8 @@
 # UniFi AP Health Auditor — Implementation Spec
 
-Version 1.0 · 28 November 2026
+Version 1.1 · 28 November 2026 (M1: data model and reference database made precise)
 
-This is the source of truth for the project. The Claude Code prompts are in [`docs/PROMPT.md`](PROMPT.md), and the working rules for Claude are in [`CLAUDE.md`](../CLAUDE.md).
+This is the source of truth for the project. The Claude Code prompts are in [`docs/PROMPT.md`](PROMPT.md), and the working rules for Claude are in [`CLAUDE.md`](../CLAUDE.md). Open questions that later milestones must settle are in [`docs/SPEC-ISSUES.md`](SPEC-ISSUES.md).
 
 ## Repository
 
@@ -98,9 +98,10 @@ unifi-ap-health-auditor/
     src/views/            one view per screen: connect, devices, audit,
                           results, detail, history, settings
   refdb/models.toml       reference database
-  refdb/scoring.toml      thresholds and weights
+  refdb/scoring.toml      thresholds and weights (M5)
   fixtures/               recorded API JSON, discovery packets, log samples
   docs/SPEC.md            this document
+  docs/SPEC-ISSUES.md     open spec questions, by milestone
   docs/PROMPT.md          Claude Code prompts
   README.md               project summary
   CLAUDE.md               working rules for Claude Code
@@ -109,7 +110,7 @@ unifi-ap-health-auditor/
 ### Dependency rules
 
 - `auditor-core` depends on no other workspace crate and performs no network or disk IO. Every function takes data in and returns data out, so it is fully unit-testable.
-- `auditor-core` defines the `Collector` trait. `auditor-collect` implements it once per data source.
+- `auditor-core` defines the `Collector` trait (from M4). `auditor-collect` implements it once per data source.
 - `auditor-collect` and `auditor-store` depend on `auditor-core` only.
 - The front ends depend on all three and contain no business logic. A desktop view calls a crate function and renders the result; it holds no parsing or scoring code.
 
@@ -233,7 +234,7 @@ The core types live in `auditor-core` and are the contract between collectors, s
 pub struct ApIdentity {
     pub mac: MacAddr,               // primary key everywhere
     pub name: Option<String>,
-    pub model_raw: String,          // as reported by the source
+    pub model_raw: Option<String>,  // as reported by the source, if it gave one
     pub model_sku: Option<String>,  // resolved through the reference DB
     pub serial: Option<String>,
     pub ip: Option<IpAddr>,
@@ -260,8 +261,8 @@ pub struct ApSnapshot {
     pub client_count: Option<u32>,
     pub satisfaction: Option<u8>,
     pub flash_used_pct: Option<f32>,
-    pub events: Vec<DeviceEvent>,        // restarts, disconnects (legacy API)
-    pub log_evidence: Vec<LogMatch>,     // matched lines with context (SSH)
+    pub events: Vec<DeviceEvent>,        // restarts, disconnects (legacy API, added in M8)
+    pub log_evidence: Vec<LogMatch>,     // matched lines with context (SSH, added in M11)
 }
 
 pub struct RadioSnapshot {
@@ -272,6 +273,18 @@ pub struct RadioSnapshot {
     pub channel_util_pct: Option<f32>,
     pub client_count: Option<u32>,
     pub satisfaction: Option<u8>,
+}
+
+pub struct Uplink {
+    pub speed_mbps: Option<u32>,         // negotiated link speed
+    pub full_duplex: Option<bool>,
+    pub tx_rate_bps: Option<u64>,        // current traffic
+    pub rx_rate_bps: Option<u64>,
+}
+
+pub struct SourceResult {
+    pub source: SourceKind,              // LanDiscovery, IntegrationApi, LegacyApi, Ssh
+    pub error: Option<String>,           // None when the collector succeeded
 }
 
 pub enum CheckOutcome {
@@ -291,17 +304,35 @@ pub struct Finding {
     pub forces: Option<Verdict>,         // override or cap, if any
 }
 
+pub struct RuleOutStep {
+    pub text: String,
+    pub done: bool,                      // marked done by the user
+}
+
+pub struct NotEvaluated {
+    pub check_id: CheckId,
+    pub reason: String,
+}
+
+pub struct CategoryScores {              // None: no evaluated check in that category
+    pub hardware: Option<u8>,
+    pub lifecycle: Option<u8>,
+    pub performance: Option<u8>,
+}
+
 pub struct ApAssessment {
     pub identity: ApIdentity,
-    pub score: u8,                       // 0..=100
+    pub score: Option<u8>,               // 0..=100; None when not online (HW-01)
     pub category_scores: CategoryScores,
     pub verdict: Verdict,                // Keep, Monitor, Replace
     pub confidence: Confidence,          // High, Medium, Low
+    pub summary: String,                 // generated sentence (see Explanation)
     pub findings: Vec<Finding>,
-    pub not_evaluated: Vec<(CheckId, String)>,
+    pub not_evaluated: Vec<NotEvaluated>,
 }
 
 pub struct Audit {
+    pub schema_version: u32,             // 1; raised when the JSON format changes
     pub id: Uuid,
     pub started_at: DateTime<Utc>,
     pub finished_at: DateTime<Utc>,
@@ -314,6 +345,16 @@ pub struct Audit {
 ```
 
 All types derive `Serialize` and `Deserialize`. JSON field names are `snake_case` and the JSON export is the serialized `Audit`, so the export format and the storage format cannot drift apart.
+
+Type rules:
+
+- `MacAddr` is six bytes. It reads `aa:bb:cc:dd:ee:ff` or `aa-bb-cc-dd-ee-ff` in any letter case and is always written in lowercase with colons. Its parse error never repeats the input, so a real address cannot leak into a log.
+- `FirmwareVersion` holds the version text exactly as reported. Parsing and ordering arrive in M5, once M3 has shown the real formats.
+- `DeviceState` has one variant for each of the ten Integration API `state` values (`ONLINE`, `OFFLINE`, `PENDING_ADOPTION`, `UPDATING`, `GETTING_READY`, `ADOPTING`, `DELETING`, `CONNECTION_INTERRUPTED`, `ISOLATED`, `U5G_INCORRECT_TOPOLOGY`), plus `Other(text)` for any other value, capped at 64 characters. An unknown value never fails an audit.
+- `Band` is written as `"2.4"`, `"5"` and `"6"`, in both the reference DB TOML and the JSON export.
+- `CheckId` is a closed list of the 23 check ids, written as `"HW-01"` and so on, and read in any letter case.
+- Other enum values are written in snake_case, for example `"keep"`, `"monitor"`, `"pending_adoption"`.
+- `DeviceEvent` and `LogMatch` are defined in M8 and M11 from real captures. A field added to a stored type later uses `#[serde(default)]`, so older JSON still loads.
 
 ### Storage (v0.2)
 
@@ -436,52 +477,72 @@ updated = "2026-11-28"
 [[model]]
 sku = "UAP-AC-Pro"
 display_name = "UniFi AC Pro"
-aliases = ["UAP-AC-Pro", "U7PG2"]      # every string a source may report
+aliases = ["AC Pro"]                   # other strings a source may report
 wifi_generation = 5
 bands = ["2.4", "5"]
-launched = "2015-09-03"
+launched = "2015-09-02"
 lifecycle = "supported"                # supported | vintage | legacy
-firmware_branch = "6.x"
 latest_firmware = "6.8.2"
 latest_firmware_date = "2026-02-10"
 uplink_mbps = 1000
 max_power_w = 9.0
 operating_temp_c = [-10, 70]
 advisories = [
-  "Community reports of 802.3af/at negotiation failure on aged units. Test on a passive 48 V injector before replacing.",
+  "Community report: 802.3af/at negotiation failure on aged units. Test on a passive 48 V injector before replacing.",
 ]
 sources = [
   "https://www.ui.com/download/software/uap-ac-pro",
   "https://techspecs.ui.com/unifi/wifi/uap-ac-pro",
+  "https://help.ui.com/hc/en-us/articles/1500001268521-Ubiquiti-s-Vintage-and-Legacy-Products",
 ]
+reviewed = "2026-11-28"
 ```
+
+File rules:
+
+- `schema_version` is 1. A file with another value is rejected with a message that names both versions. Adding, removing or renaming a key requires a `schema_version` bump.
+- Required: `schema_version`, `updated`, at least one `[[model]]`, and in each model `sku`, `display_name`, `wifi_generation`, `bands`, `lifecycle` and `reviewed`. Every other model key is optional.
+- An unknown key is an error, so a typo cannot silently drop a value.
+- Dates are quoted `"YYYY-MM-DD"` strings. `launched` is the date Ubiquiti announced or first sold the model. `reviewed` is the date someone last checked the entry against its `sources`. `updated` is the date the file last changed, and is on or after every `reviewed`.
+- `wifi_generation` is 4, 5, 6 or 7. A Wi-Fi 6 model whose `bands` include `"6"` is Wi-Fi 6E (LC-03).
+- `bands` lists each band once, from `"2.4"`, `"5"` and `"6"`. `operating_temp_c` is `[minimum, maximum]`.
+- `sources` lists the pages that each value and date comes from.
+- Every `sku`, `display_name` and alias is unique across the file, compared ignoring letter case and surrounding spaces.
 
 ### Seed data
 
-Values are from the lifespan research of 28 November 2026 and must be re-checked on the linked Ubiquiti pages before the first release.
+Values were checked against the linked Ubiquiti pages on 28 November 2026 (M1), and must be re-checked before the first release. Every model has the bands 2.4 and 5 GHz.
 
-| Model | Wi-Fi | Launched | Lifecycle | Latest firmware | Uplink | Max power | Operating range |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| [UAP-AC-Pro](https://www.ui.com/download/software/uap-ac-pro) | 5 | 3 Sep 2015 | Supported | 6.8.2, 10 Feb 2026 | 1 GbE | 9 W | -10 to 70 °C |
-| [UAP-AC-Lite](https://ui.com/download/software/uap-ac-lite) | 5 | 3 Sep 2015 | Supported | 6.8.2, 10 Feb 2026 | 1 GbE | 6.5 W | -10 to 70 °C |
-| [U6 Lite](https://www.ui.com/download/software/u6-lite) | 6 | Nov 2020 | Supported | 6.7.57, 3 Sep 2026 | 1 GbE | 12 W | -30 to 60 °C |
-| [U7 Lite](https://www.ui.com/download/software/u7-lite) | 7 | 3 Mar 2025 | Supported | 8.8.14, 12 Nov 2026 | 2.5 GbE | 13 W | -30 to 40 °C |
+| SKU | Display name | Wi-Fi | Launched | Lifecycle | Latest firmware | Uplink | Max power | Operating range |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| [UAP-AC-Pro](https://www.ui.com/download/software/uap-ac-pro) | UniFi AC Pro | 5 | 2 Sep 2015 | Supported | 6.8.2, 10 Feb 2026 | 1 GbE | 9 W | -10 to 70 °C |
+| [UAP-AC-Lite](https://ui.com/download/software/uap-ac-lite) | UniFi AC Lite | 5 | 2 Sep 2015 | Supported | 6.8.2, 10 Feb 2026 | 1 GbE | 6.5 W | -10 to 70 °C |
+| [U6-Lite](https://www.ui.com/download/software/u6-lite) | UniFi U6 Lite | 6 | 13 Nov 2020 | Supported | 6.7.57, 3 Sep 2026 | 1 GbE | 12 W | -30 to 60 °C |
+| [U7-Lite](https://www.ui.com/download/software/u7-lite) | UniFi U7 Lite | 7 | 27 Feb 2025 | Supported | 8.8.14, 12 Nov 2026 | 2.5 GbE | 13 W | -30 to 40 °C |
+
+Launch dates are Ubiquiti's own, and each one's source is in that model's `sources`:
+
+- AC Pro and AC Lite: the date of the Quick Start Guide and datasheet on the download page. (Press coverage is dated 3 Sep 2015.)
+- U6 Lite: general availability in the Ubiquiti store, from an archived store page. Early Access units shipped from May 2020.
+- U7 Lite: the announcement on the Ubiquiti blog. The first firmware followed on 3 Mar 2025.
+
+The U6 Lite tech specs page gives 12 W and its 2021 datasheet 13.5 W; the file uses the tech specs value. The U6 Lite's 2.4 GHz radio is Wi-Fi 4; only its 5 GHz radio is Wi-Fi 6.
 
 Lifecycle status comes from Ubiquiti's [Vintage and Legacy Products](https://help.ui.com/hc/en-us/articles/1500001268521-Ubiquiti-s-Vintage-and-Legacy-Products) page. A model that is not on that page is `supported`.
 
 ### Model matching
 
-- A source reports a model as free text. Matching is case-insensitive against `sku`, `display_name` and `aliases`.
-- The alias lists must be filled from real devices: record what the Integration API `model` field, the legacy API and discovery type `0x0C` each report for all four models. The `U7PG2` alias above is an example to confirm.
+- A source reports a model as free text. Matching trims surrounding spaces, ignores letter case, and compares against `sku`, `display_name` and `aliases`. Names are unique (see File rules), so a match is never ambiguous.
+- The alias lists must be filled from real devices: record what the Integration API `model` field, the legacy API and discovery type `0x0C` each report for all four models. Until then the aliases hold only Ubiquiti's own product names. Ubiquiti's firmware download folder `U7PG2` serves both the AC Pro and the AC Lite, so a device code like it must be confirmed on real devices before it becomes an alias.
 - No match produces finding LC-08 and the raw string is shown, so the user can report it.
 
 ### Updates
 
 1. Bundled copy: compiled into the binary with `include_str!`. Always available offline.
-2. Local override: a `models.toml` in the application-data directory wins when its `updated` date is newer.
+2. Local override (M10): a `models.toml` in the application-data directory wins when its `updated` date is newer. Until M10 the tool uses the bundled copy only.
 3. Remote update (v0.3): on request only, download the file and a detached Ed25519 signature from the project's GitHub releases, verify against a public key compiled into the app, then save it as the local override. The tool never fetches anything without the user asking.
 
-Maintaining the data is a manual review each time Ubiquiti ships AP firmware: check the download pages and the lifecycle page, edit the file, bump `updated`. `apaudit refdb check` prints each model with the age of its entry and warns when the file is over 90 days old.
+Maintaining the data is a manual review each time Ubiquiti ships AP firmware: check the download pages and the lifecycle page, edit the file, set each checked model's `reviewed` date, and set `updated`. `apaudit refdb check` validates the file, prints each model's `reviewed` date and its age, and warns on stderr when the file or an entry is more than 90 days old.
 
 ## User interface
 
@@ -495,10 +556,10 @@ The CLI ships first and stays the reference front end; the desktop app presents 
 | `apaudit sites --controller <url>` | Lists the controller's sites. |
 | `apaudit audit --controller <url> --site <name>` | Runs the full pipeline and prints one row per AP: name, model, score, verdict, confidence, top finding. Options: `--json <file>`, `--csv <file>`, `--no-lan`, `--fail-on monitor\|replace`. |
 | `apaudit explain <check-id>` | Prints what a check measures, its thresholds and its rule-out steps. |
-| `apaudit refdb show` and `apaudit refdb check` | Prints the reference data and its age. |
+| `apaudit refdb show` and `apaudit refdb check` | `show` prints every model. `check` validates the data and prints how long ago each entry was reviewed, with a warning on stderr for anything over 90 days. |
 
 - The API key is read from the `UNIFI_API_KEY` environment variable, or prompted for without echo. It is never accepted as a command-line argument.
-- Exit code 0 means the audit ran. With `--fail-on`, exit code 2 means at least one AP reached that verdict. Exit code 1 is an error.
+- Exit code 0 means the command ran. With `--fail-on`, exit code 2 means at least one AP reached that verdict. Exit code 1 is an error, including a mistake on the command line (clap's own code for that, 2, is not used). `--help` and `--version` exit 0. `refdb check` exits 0 when the data is valid, even if stale, and 1 when it is invalid.
 - Output goes to stdout as a table by default and as JSON with `--format json`. Diagnostics go to stderr.
 
 ### Desktop app (v0.2)
@@ -592,7 +653,8 @@ The whole stack is Rust: the network and scoring crates, the CLI, and a native d
 | CLI | `clap` with derive, `comfy-table` | Typed arguments, readable tables |
 | Errors | `thiserror` in libraries, `anyhow` in binaries | Typed errors where callers branch, simple ones at the top |
 | Logging | `tracing`, `tracing-subscriber` | Structured, levelled, works with async |
-| Time | `chrono` | Dates for lifecycle maths and audit records |
+| Time | `chrono` | Dates for lifecycle maths and audit records. `auditor-core` does not enable chrono's clock features and takes today's date as input; CI lints `auditor-core` on its own, so a clock read there fails to build |
+| Audit ids | `uuid` | The `Audit.id` type. `auditor-core` uses only its serde support; the binary that creates audits enables `v4` |
 | Secrets | `secrecy`, `keyring` | No accidental printing; OS keychain storage |
 | Storage (v0.2) | `rusqlite` with the bundled SQLite | Synchronous and simple, no system library needed |
 | Reports | `csv`, `askama` templates | Compile-time checked HTML templates with escaping on by default |
@@ -636,7 +698,7 @@ The scoring engine and the parsers are tested without a network; anything that n
 | CLI | `assert_cmd` for exit codes and `insta` snapshots for table, JSON and CSV output. |
 | Reports | Snapshot tests. An HTML test asserts that injected markup in an AP name is escaped. |
 | UI | GPUI Kit UI integration tests: `#[gpui_kit::test]` opens a headless window, clicks and types through `gpui_kit::test`, and asserts view state and the audit result. Formatting helpers are plain functions with unit tests. |
-| CI | GitHub Actions on Linux, Windows and macOS: `cargo fmt --check`, `cargo clippy -- -D warnings`, `cargo test`, `cargo deny check`. |
+| CI | GitHub Actions on Linux, Windows and macOS: `cargo fmt --check`, `cargo clippy -- -D warnings` for the workspace and for `auditor-core` alone, `cargo test`, `cargo deny check`. |
 
 ### Acceptance scenarios
 
@@ -668,16 +730,16 @@ Each row is a golden test in `fixtures/scenarios/` and must pass before a releas
 Thirteen milestones, each sized for one working session and each ending with something that runs.
 
 1. **M0 Scaffold.** Cargo workspace, the four crates, licence files, README stub, `CLAUDE.md`, CI workflow with fmt, clippy and test.
-2. **M1 Core types and reference DB.** Domain types, TOML loader, seed data for four models, `apaudit refdb show` and `refdb check`.
+2. **M1 Core types and reference DB.** Domain types (except `DeviceEvent` and `LogMatch`), the TOML loader and its validation, seed data for four models, `apaudit refdb show` and `refdb check`.
 3. **M2 Discovery.** TLV parser with unit and property tests, UDP scan on private interfaces, `apaudit discover`.
 4. **M3 Fixture capture.** A hidden `apaudit capture` command that saves raw GET responses to `fixtures/` with secrets, MACs and IPs redacted. Run it against the real controller and commit the output.
-5. **M4 Integration API client.** GET-only client, paging, optional fields, certificate pinning, `apaudit sites`. Tests replay the M3 fixtures.
-6. **M5 Checks and scoring.** The v0.1 checks, category scores, confidence, verdict rules, `apaudit explain`, and the acceptance scenarios that need no history.
+5. **M4 Integration API client.** The `Collector` trait, GET-only client, paging, optional fields, certificate pinning, `apaudit sites`. Tests replay the M3 fixtures.
+6. **M5 Checks and scoring.** `refdb/scoring.toml`, firmware version parsing, the v0.1 checks, category scores, confidence, verdict rules, `apaudit explain`, and the acceptance scenarios that need no history.
 7. **M6 Audit command and exports.** `apaudit audit`, table output, JSON and CSV. Tag v0.1.
 8. **M7 Store and history.** SQLite schema and migrations, boot-time history, HW-02 and the site-level corrections.
 9. **M8 Legacy API collector.** Login, `stat/device`, events, and checks HW-04, HW-06, PF-02 and PF-03. Built only after its fixtures are captured.
 10. **M9 Desktop shell.** GPUI Kit app. First a spike: a window with a DataTable filled from a saved audit JSON file. Then the tokio bridge, the Connect, Devices, Audit progress and Results views, keychain storage and the fingerprint prompt.
-11. **M10 Desktop detail.** AP detail with the rule-out checklist, History, Settings and the HTML report. Build installers. Tag v0.2.
+11. **M10 Desktop detail.** AP detail with the rule-out checklist, History, Settings with the local reference DB override, and the HTML report. Build installers. Tag v0.2.
 12. **M11 SSH collector.** `russh` client, command allowlist, host-key pinning, log pattern matching, checks HW-03 and HW-09.
 13. **M12 Finish.** Signed reference DB updates, audit comparison, PDF export. Tag v0.3.
 
@@ -686,7 +748,8 @@ Thirteen milestones, each sized for one working session and each ending with som
 These points are not confirmed by an official source or a real device. Each one is resolved by a capture or a test on the real network, at the milestone shown.
 
 - [ ] Adopted APs may not answer UDP 10001 probes. If they stay silent, LAN mode finds only unadopted devices, which is still its main purpose. (M2)
-- [ ] The model string each source reports for the four models, to fill `aliases`. (M3)
+- [ ] The model string each source reports for the four models, to fill `aliases`. `U7PG2` is a firmware folder shared by the AC Pro and AC Lite, so it may not identify one model. (M3)
+- [ ] Seed values re-checked on the linked Ubiquiti pages before the v0.1 tag. First checked on 28 November 2026. (M6)
 - [ ] Where the controller's API key is created and whether it can be limited to read access. The tool must behave the same either way. (M3)
 - [ ] What `supported: false` means in the Integration API, and whether any of the four models reports it. (M3)
 - [ ] The firmware version format in each source, for example `6.8.2` against a longer build string, so comparison is correct. (M3)

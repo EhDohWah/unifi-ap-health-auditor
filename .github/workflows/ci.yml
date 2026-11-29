@@ -41,5 +41,8 @@ jobs:
         with:
           components: clippy
       - uses: Swatinem/rust-cache@v2
+      # auditor-core alone, without the CLI's chrono "now" feature, so a clock
+      # read in core fails to build.
+      - run: cargo clippy -p auditor-core --all-targets --locked -- -D warnings
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked

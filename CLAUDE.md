@@ -3,12 +3,13 @@
 Read-only audit tool for UniFi access points. It discovers APs, collects health signals and gives each AP a Keep, Monitor or Replace verdict with the evidence behind it. Rust workspace: the `apaudit` CLI first, a native GPUI desktop app later.
 
 - Spec, and source of truth: `docs/SPEC.md`. Read it before planning a milestone.
+- Open spec questions, grouped by milestone: `docs/SPEC-ISSUES.md`. Check the current milestone's section when planning.
 - Session prompts: `docs/PROMPT.md`.
 
 ## Status
 
-- Done: M0 Scaffold.
-- Next: M1 Core types and reference DB.
+- Done: M0 Scaffold, M1 Core types and reference DB.
+- Next: M2 Discovery.
 
 Update this section in the same change that finishes a milestone.
 
@@ -20,9 +21,9 @@ crates/auditor-collect  discovery, API clients, SSH collector. The only crate th
 crates/auditor-store    SQLite history, keychain. The only crate that writes to disk.
 crates/auditor-cli      the `apaudit` binary. No business logic.
 apps/desktop            GPUI desktop app (from M9). No business logic.
-refdb/                  reference DB and scoring TOML (from M1)
+refdb/                  reference DB models.toml (from M1), scoring.toml (from M5)
 fixtures/               redacted recorded responses and packets (from M2)
-docs/                   SPEC.md, PROMPT.md
+docs/                   SPEC.md, SPEC-ISSUES.md, PROMPT.md
 ```
 
 - `auditor-core` depends on no other workspace crate.
@@ -33,10 +34,11 @@ docs/                   SPEC.md, PROMPT.md
 
 - cargo fmt --check
 - cargo clippy --all-targets -- -D warnings
+- cargo clippy -p auditor-core --all-targets -- -D warnings (core alone, where chrono has no clock)
 - cargo test
 - cargo run -p auditor-cli -- <args>
 
-Before saying a milestone is done, run the first three and show their output. Never claim something works without running it.
+Before saying a milestone is done, run the first four and show their output. Never claim something works without running it.
 
 ## Branches and commits
 
