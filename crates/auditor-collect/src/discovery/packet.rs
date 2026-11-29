@@ -45,6 +45,8 @@ impl Probe {
 const TLV_MAC: u8 = 0x01;
 const TLV_MAC_IP: u8 = 0x02;
 const TLV_FIRMWARE: u8 = 0x03;
+const TLV_IP: u8 = 0x04;
+const TLV_MAC_2: u8 = 0x05;
 const TLV_UPTIME: u8 = 0x0A;
 const TLV_HOSTNAME: u8 = 0x0B;
 const TLV_PLATFORM: u8 = 0x0C;
@@ -55,9 +57,7 @@ const TLV_MODEL_V2: u8 = 0x15;
 const TLV_FIRMWARE_SHORT: u8 = 0x16;
 const TLV_FACTORY_DEFAULT: u8 = 0x17;
 
-// TLV types that carry a MAC, an IPv4 address or a name, for redaction.
-const TLV_MAC_2: u8 = 0x05;
-const TLV_IP: u8 = 0x04;
+// A TLV type the parser does not decode but the redactor blanks as a name.
 const TLV_USERNAME: u8 = 0x06;
 
 /// The header: version, command, 2-byte big-endian payload length.
@@ -149,6 +149,7 @@ struct Fields {
     mac: Option<MacAddr>,
     pair_macs: Vec<MacAddr>,
     other_mac: Option<MacAddr>,
+    mac_2: Option<MacAddr>,
     ipv4: Vec<Ipv4Addr>,
     firmware: Option<String>,
     firmware_short: Option<String>,
@@ -168,11 +169,14 @@ impl Fields {
     fn apply(&mut self, tlv_type: u8, value: &[u8]) {
         match (tlv_type, value) {
             (TLV_MAC, &[a, b, c, d, e, f]) => self.mac = Some(MacAddr::new([a, b, c, d, e, f])),
-            (TLV_MAC_IP, &[a, b, c, d, e, f, i0, i1, i2, i3]) => {
+            (TLV_MAC_IP | TLV_IP, &[a, b, c, d, e, f, i0, i1, i2, i3]) => {
                 self.add_pair_mac(MacAddr::new([a, b, c, d, e, f]));
                 self.add_ipv4(Ipv4Addr::new(i0, i1, i2, i3));
             }
-            (TLV_MAC_IP, &[i0, i1, i2, i3]) => self.add_ipv4(Ipv4Addr::new(i0, i1, i2, i3)),
+            (TLV_MAC_IP | TLV_IP, &[i0, i1, i2, i3]) => {
+                self.add_ipv4(Ipv4Addr::new(i0, i1, i2, i3));
+            }
+            (TLV_MAC_2, &[a, b, c, d, e, f]) => self.mac_2 = Some(MacAddr::new([a, b, c, d, e, f])),
             (TLV_OTHER_MAC, &[a, b, c, d, e, f]) => {
                 self.other_mac = Some(MacAddr::new([a, b, c, d, e, f]));
             }
@@ -211,19 +215,22 @@ impl Fields {
         }
     }
 
-    /// The device, keyed by the 0x01 MAC, else the first 0x02 MAC, else the
-    /// 0x13 MAC. A reply without any MAC is dropped.
+    /// The device, keyed by the 0x01 MAC, else the first 0x02 (or 0x04)
+    /// MAC, else the 0x13 MAC, else the 0x05 MAC. A reply without any MAC is
+    /// dropped.
     fn into_device(self) -> Option<DiscoveredDevice> {
         let key = self
             .mac
             .or(self.pair_macs.first().copied())
-            .or(self.other_mac)?;
+            .or(self.other_mac)
+            .or(self.mac_2)?;
         let mut device = DiscoveredDevice::new(key);
         for mac in self
             .mac
             .into_iter()
             .chain(self.pair_macs)
             .chain(self.other_mac)
+            .chain(self.mac_2)
         {
             device.add_mac(mac);
         }
@@ -262,9 +269,12 @@ fn set_text(field: &mut Option<String>, bytes: &[u8]) {
 ///   (RFC 7042), addresses 192.0.2.NN (RFC 5737). The all-zero and all-ones
 ///   MACs and addresses identify nothing and are kept.
 /// - Hostnames, ESSIDs and user names become `x` characters.
-/// - Text and unknown records are searched for every known MAC and address.
-/// - Uptime and factory-default values are kept, so the fixture parses to the
-///   same values as the original.
+/// - Model, platform and firmware text is kept, except that any run of 12 or
+///   more hex digits (a MAC written as text, or a long identifier) becomes
+///   `x` characters. Uptime and factory-default values are kept.
+/// - Every other record, including every type the parser does not decode,
+///   becomes `x` characters, whatever it holds. Only what is known to be safe
+///   is kept.
 /// - Bytes after the last complete record, which the parser never reads,
 ///   become `x`. A cut-off record keeps its 3-byte header, so parsing still
 ///   stops at the same place.
@@ -294,9 +304,15 @@ enum Part {
     Name,
     /// An uptime or factory-default value the parser decodes.
     Number,
-    /// Text the parser decodes, or a record it does not.
+    /// Model, platform or firmware text the parser decodes.
+    Text,
+    /// Anything else: blanked, whatever it holds.
     Other,
 }
+
+/// A run of this many hex digits in kept text is blanked: a MAC written as
+/// text has 12.
+const MIN_HEX_RUN: usize = 12;
 
 impl Redactor {
     pub fn new() -> Redactor {
@@ -351,9 +367,12 @@ impl Redactor {
                     overwrite(value, &labels);
                 }
                 Part::Ip(ip) => overwrite(value, &self.ip_label(ip)),
-                Part::Name => value.fill(b'x'),
+                Part::Name | Part::Other => value.fill(b'x'),
                 Part::Number => {}
-                Part::Other => self.replace_known(value),
+                Part::Text => {
+                    self.replace_known(value);
+                    blank_hex_runs(value);
+                }
             }
         }
 
@@ -416,12 +435,15 @@ impl Redactor {
 fn classify(tlv_type: u8, value: &[u8]) -> Part {
     match (tlv_type, value) {
         (TLV_MAC | TLV_MAC_2 | TLV_OTHER_MAC, &[a, b, c, d, e, f]) => Part::Mac([a, b, c, d, e, f]),
-        (TLV_MAC_IP, &[a, b, c, d, e, f, i0, i1, i2, i3]) => {
+        (TLV_MAC_IP | TLV_IP, &[a, b, c, d, e, f, i0, i1, i2, i3]) => {
             Part::MacAndIp([a, b, c, d, e, f], [i0, i1, i2, i3])
         }
         (TLV_MAC_IP | TLV_IP, &[i0, i1, i2, i3]) => Part::Ip([i0, i1, i2, i3]),
         (TLV_HOSTNAME | TLV_ESSID | TLV_USERNAME, _) => Part::Name,
         (TLV_UPTIME, &[_, _, _, _]) | (TLV_FACTORY_DEFAULT, &[_] | &[_, _, _, _]) => Part::Number,
+        (TLV_FIRMWARE | TLV_FIRMWARE_SHORT | TLV_PLATFORM | TLV_MODEL_V1 | TLV_MODEL_V2, _) => {
+            Part::Text
+        }
         _ => Part::Other,
     }
 }
@@ -438,6 +460,30 @@ fn next_label<K: std::hash::Hash + Eq>(labels: &mut HashMap<K, u8>, key: K) -> u
     let label = u8::try_from(labels.len() + 1).unwrap_or(u8::MAX);
     labels.insert(key, label);
     label
+}
+
+/// Replaces every run of [`MIN_HEX_RUN`] or more ASCII hex digits with `x`.
+fn blank_hex_runs(value: &mut [u8]) {
+    let mut run_start = 0;
+    let mut run_len = 0;
+    for index in 0..=value.len() {
+        let is_hex = value
+            .get(index)
+            .is_some_and(|byte| byte.is_ascii_hexdigit());
+        if is_hex {
+            if run_len == 0 {
+                run_start = index;
+            }
+            run_len += 1;
+            continue;
+        }
+        if run_len >= MIN_HEX_RUN
+            && let Some(run) = value.get_mut(run_start..run_start + run_len)
+        {
+            run.fill(b'x');
+        }
+        run_len = 0;
+    }
 }
 
 /// Copies `new` over the start of `bytes`. Never changes the length, and
@@ -705,6 +751,28 @@ mod tests {
     }
 
     #[test]
+    fn records_0x04_and_0x05_add_addresses_and_macs() {
+        let packet = datagram(
+            1,
+            0,
+            &[
+                (TLV_MAC, &MAC_A),
+                (0x04, &IP_A),
+                (0x04, &mac_ip(MAC_B, IP_B)),
+                (0x05, &MAC_C),
+                (0x05, &MAC_C[..5]),
+            ],
+        );
+        let device = parse_reply(&packet).unwrap();
+        assert_eq!(device.macs, [mac(MAC_A), mac(MAC_B), mac(MAC_C)]);
+        assert_eq!(device.ipv4, [ip(IP_A), ip(IP_B)]);
+        assert_eq!(device.unknown.len(), 1, "the 5-byte 0x05 is unknown");
+
+        let only_0x05 = datagram(1, 0, &[(0x05, &MAC_C)]);
+        assert_eq!(parse_reply(&only_0x05).unwrap().mac, mac(MAC_C));
+    }
+
+    #[test]
     fn a_known_type_with_the_wrong_length_is_kept_as_unknown() {
         let packet = datagram(
             1,
@@ -923,7 +991,7 @@ mod tests {
     }
 
     #[test]
-    fn redaction_also_replaces_addresses_inside_unknown_records() {
+    fn redaction_blanks_every_record_it_does_not_decode() {
         let mut inner = MAC_A.to_vec();
         inner.extend_from_slice(&IP_A);
         let packet = datagram(
@@ -931,15 +999,95 @@ mod tests {
             0,
             &[
                 (TLV_MAC, &MAC_A),
-                (TLV_MAC_IP, &IP_A),
                 (0x05, &inner),
                 (0x06, b"admin"),
+                (0x10, &[0xa6, 0x50]),
+                (TLV_FACTORY_DEFAULT, &[0, 1]),
             ],
         );
         let redacted = Redactor::new().redact(&packet).unwrap();
         assert!(!contains(&redacted, &MAC_A));
         assert!(!contains(&redacted, &IP_A));
+        assert_eq!(find_value(&redacted, 0x05), [b'x'; 10]);
         assert_eq!(find_value(&redacted, 0x06), b"xxxxx");
+        assert_eq!(find_value(&redacted, 0x10), b"xx");
+        assert_eq!(find_value(&redacted, TLV_FACTORY_DEFAULT), b"xx");
+    }
+
+    /// Shaped like a gateway's reply: port records with MACs it declares
+    /// nowhere else, a remote-access hostname and an ID string that spell its
+    /// MAC as text, and a UUID. Made-up documentation values only.
+    #[test]
+    fn redaction_of_a_gateway_style_reply_keeps_only_known_safe_fields() {
+        let mut port = MAC_B.to_vec();
+        port.extend_from_slice(&[0, 0, 0, 0]);
+        port.extend_from_slice(br#"{"type":"LAN","name":"eth1","plugged":false}"#);
+        let packet = datagram(
+            2,
+            0x09,
+            &[
+                (TLV_MAC_IP, &mac_ip(MAC_A, IP_A)),
+                (0x2f, &mac_ip(MAC_C, IP_B)),
+                (TLV_MAC, &MAC_A),
+                (0x32, &port),
+                (0x30, b"00005e0053a10123456789abcdef.id.example"),
+                (0x20, b"00005E0053A1000000000000:1234567890"),
+                (0x33, b"67e55044-10b1-426f-9247-bb680e5fe0c8"),
+                (TLV_HOSTNAME, b"gateway"),
+                (TLV_PLATFORM, b"UDMPRO"),
+                (TLV_FIRMWARE, b"6.0.19"),
+                (TLV_FIRMWARE_SHORT, b"11.0.104"),
+                (TLV_MODEL_V2, b"UDMPRO"),
+                (TLV_FACTORY_DEFAULT, &[0]),
+            ],
+        );
+        let redacted = Redactor::new().redact(&packet).unwrap();
+        assert_eq!(redacted.len(), packet.len());
+        for secret in [
+            &MAC_B[..],
+            &MAC_C,
+            &IP_B,
+            b"00005e0053a1",
+            b"00005E0053A1",
+            b"67e55044",
+            b"id.example",
+        ] {
+            assert!(!contains(&redacted, secret), "{secret:?} survived");
+        }
+        let device = parse_reply(&redacted).unwrap();
+        assert_eq!(device.mac.to_string(), "00:00:5e:00:53:01");
+        assert_eq!(device.model_v2.as_deref(), Some("UDMPRO"));
+        assert_eq!(device.platform.as_deref(), Some("UDMPRO"));
+        assert_eq!(device.firmware.as_deref(), Some("6.0.19"));
+        assert_eq!(device.firmware_short.as_deref(), Some("11.0.104"));
+        assert_eq!(device.factory_default, Some(false));
+        for record in &device.unknown {
+            assert!(
+                record.value.iter().all(|byte| *byte == b'x'),
+                "{:#04x}",
+                record.tlv_type
+            );
+        }
+    }
+
+    #[test]
+    fn long_hex_runs_in_kept_text_are_blanked() {
+        let packet = datagram(
+            1,
+            0,
+            &[
+                (TLV_MAC, &MAC_A),
+                (TLV_FIRMWARE, b"UFP.v1.1.0.4.2fed14f36e.260126"),
+                (TLV_MODEL_V1, b"model-00005e0053a1-x"),
+            ],
+        );
+        let device = parse_reply(&Redactor::new().redact(&packet).unwrap()).unwrap();
+        // A 10-digit build hash stays; a 12-digit MAC written as text goes.
+        assert_eq!(
+            device.firmware.as_deref(),
+            Some("UFP.v1.1.0.4.2fed14f36e.260126")
+        );
+        assert_eq!(device.model_v1.as_deref(), Some("model-xxxxxxxxxxxx-x"));
     }
 
     #[test]
@@ -1123,6 +1271,54 @@ mod tests {
         }
     }
 
+    /// Real replies from 12 UniFi Protect UAP bridges, recorded with
+    /// `apaudit discover --dump` on the developer's network and redacted.
+    const PROTECT_BRIDGES: &str =
+        include_str!("../../../../fixtures/discovery/unifi-protect-uap-bridge.hex");
+
+    fn fixture_replies(text: &str) -> Vec<Vec<u8>> {
+        text.lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty() && !line.starts_with('#'))
+            .map(|line| {
+                (0..line.len())
+                    .step_by(2)
+                    .map(|i| u8::from_str_radix(&line[i..i + 2], 16).unwrap())
+                    .collect()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn real_protect_bridge_replies_decode_as_the_hand_test_showed() {
+        let replies = fixture_replies(PROTECT_BRIDGES);
+        assert_eq!(replies.len(), 12);
+        let mut keys = Vec::new();
+        for reply in &replies {
+            assert_eq!(reply[..2], [0x01, 0x00], "v1 replies");
+            let device = parse_reply(reply).unwrap();
+            assert_eq!(device.model_v1.as_deref(), Some("Unifi-Protect-UAP-Bridge"));
+            assert_eq!(device.model_v2, None);
+            assert_eq!(device.platform.as_deref(), Some("UFP-UAP-B"));
+            assert!(
+                device
+                    .firmware
+                    .as_deref()
+                    .unwrap()
+                    .starts_with("UFP-UAP-B.Maple.v1.1.0.4.")
+            );
+            // Protect-managed bridges still report "factory default" to UniFi Network.
+            assert_eq!(device.factory_default, Some(true));
+            assert!(device.uptime_sec.is_some());
+            assert_eq!(device.ipv4.len(), 1);
+            assert_eq!(device.hostname.as_deref().map(str::len), Some(10));
+            keys.push(device.mac);
+        }
+        keys.sort();
+        keys.dedup();
+        assert_eq!(keys.len(), 12, "each bridge keeps its own label");
+    }
+
     /// Every file in fixtures/discovery/ that ends in .hex: one redacted reply
     /// per line, `#` lines are comments. Passes trivially while there are none.
     #[test]
@@ -1168,6 +1364,27 @@ mod tests {
                 }
                 for name in [&device.hostname, &device.essid].into_iter().flatten() {
                     assert!(name.chars().all(|c| c == 'x'), "{place}: {name}");
+                }
+                for record in &device.unknown {
+                    assert!(
+                        record.value.iter().all(|byte| *byte == b'x'),
+                        "{place}: record {:#04x} is not blanked",
+                        record.tlv_type
+                    );
+                }
+                let kept = [
+                    &device.firmware,
+                    &device.firmware_short,
+                    &device.platform,
+                    &device.model_v1,
+                    &device.model_v2,
+                ];
+                for text in kept.into_iter().flatten() {
+                    let mut run = 0;
+                    for c in text.chars() {
+                        run = if c.is_ascii_hexdigit() { run + 1 } else { 0 };
+                        assert!(run < MIN_HEX_RUN, "{place}: long hex run in {text:?}");
+                    }
                 }
             }
         }

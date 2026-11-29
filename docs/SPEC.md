@@ -160,6 +160,8 @@ A reply is a 4-byte header (version, command, 2-byte big-endian payload length) 
 | --- | --- | --- |
 | `0x01` | MAC address | 6 bytes |
 | `0x02` | MAC and IPv4 address | 10 bytes (MAC then IPv4), or 4 bytes (IPv4 only); may repeat |
+| `0x04` | IPv4 address | 4 bytes, or 10 bytes (MAC then IPv4) |
+| `0x05` | MAC address | 6 bytes |
 | `0x03` | Full firmware build string | text |
 | `0x0A` | Uptime | 4 bytes: u32 seconds, big-endian |
 | `0x0B` | Hostname | text |
@@ -169,13 +171,13 @@ A reply is a 4-byte header (version, command, 2-byte big-endian payload length) 
 | `0x14` | Model (v1 replies) | text |
 | `0x15` | Model (v2 replies) | text |
 | `0x16` | Short firmware version (v2 replies) | text |
-| `0x17` | Factory default | 1 or 4 bytes, big-endian: 1 = factory default, 0 = set up by a controller; other values are unknown |
+| `0x17` | Factory default | 1 or 4 bytes, big-endian: 1 = not set up by a UniFi Network controller, 0 = set up by one; other values are unknown. Devices managed by UniFi Protect report 1 even when in service (M2 hand test) |
 
 Parser rules:
 
 - A known type whose value has an unexpected length, and every type not in the table, is kept as an unknown record with its raw bytes for debugging.
 - A length that runs past the end of the packet ends parsing and returns what was decoded so far. One or two leftover bytes are ignored. The parser never panics and never indexes without a bounds check.
-- A reply without a MAC is dropped. The device key is the `0x01` MAC, else the first `0x02` MAC, else the `0x13` MAC. Every distinct MAC and IPv4 address is kept.
+- A reply without a MAC is dropped. The device key is the `0x01` MAC, else the first `0x02` (or 10-byte `0x04`) MAC, else the `0x13` MAC, else the `0x05` MAC. Every distinct MAC and IPv4 address is kept.
 - Text is decoded lossily as UTF-8. NUL bytes are removed, the text is trimmed, control characters are replaced with U+FFFD (so no terminal escape reaches the screen), and the result is capped at 256 characters. Empty text counts as absent and never replaces an earlier value.
 - A later record of the same type wins within one reply. A repeat reply from the same MAC (another probe, the other protocol version, another interface) merges into the existing record: each single value takes the newer one when the newer reply has it, and the lists keep every distinct entry.
 - The address shown for a device is the first `0x02` address inside the receiving interface's subnet, else the first `0x02` address, else the address the reply came from.
@@ -186,7 +188,8 @@ Fixtures: a hidden `apaudit discover --dump` prints each device's first v1 and f
 
 - MAC records (`0x01`, `0x05`, `0x13`, the MAC half of `0x02`) get the label `00:00:5e:00:53:NN` (RFC 7042), and address records (`0x02`, `0x04`) `192.0.2.NN` (RFC 5737). The all-zero and all-ones MACs and addresses are kept. At most 254 distinct MACs and 254 addresses get labels of their own; any more share the one ending in 255.
 - Hostnames, ESSIDs and user names (`0x06`) become `x` characters.
-- Text and unknown records are searched for every known MAC and address. Uptime and factory-default values are kept.
+- Model, platform and firmware text (`0x03`, `0x0C`, `0x14`, `0x15`, `0x16`) is kept, except that any run of 12 or more hex digits (a MAC written as text, or a long identifier) becomes `x` characters. Uptime and factory-default values are kept.
+- Every other record, including every type the parser does not decode, becomes `x` characters whatever it holds. Only what is known to be safe is kept: a UniFi OS console sends undecoded records with port MACs, its remote-access hostname, an ID string and a UUID (M2 hand test).
 - Bytes after the last complete record become `x`; a cut-off record keeps its 3-byte header.
 - Every reply is read once before any is redacted, so the same MAC or address gets the same label everywhere in a dump.
 
@@ -782,8 +785,8 @@ Thirteen milestones, each sized for one working session and each ending with som
 
 These points are not confirmed by an official source or a real device. Each one is resolved by a capture or a test on the real network, at the milestone shown.
 
-- [ ] Adopted APs may not answer UDP 10001 probes. If they stay silent, LAN mode finds only unadopted devices, which is still its main purpose. Settled by the M2 hand test: run `apaudit discover`, compare it with the controller's device list, and record per model whether it answered, which TLVs carry its model, and its `0x17` value. (M2)
-- [ ] Replies arrive unicast at the probe's source port, through the host firewall. Settled by the same hand test, on Windows. (M2)
+- [x] Adopted APs may not answer UDP 10001 probes. Settled by the M2 hand test (29 November 2026, Windows): the APs adopted by UniFi Network on the probed subnet stayed silent, while 12 UniFi Protect UAP bridges (v1 replies, `0x17` = 1) and the UniFi OS console (v1 and v2 command 9 replies, `0x17` = 0) answered. LAN mode therefore finds unadopted devices only, as intended. (M2)
+- [x] Replies arrive unicast at the probe's source port, through the host firewall. Settled by the same hand test: on Windows, with the default 3-second listen, 13 devices answered. (M2)
 - [ ] The model string each source reports for the four models, to fill `aliases`. `U7PG2` is a firmware folder shared by the AC Pro and AC Lite, so it may not identify one model. (M3)
 - [ ] Seed values re-checked on the linked Ubiquiti pages before the v0.1 tag. First checked on 28 November 2026. (M6)
 - [ ] Where the controller's API key is created and whether it can be limited to read access. The tool must behave the same either way. (M3)

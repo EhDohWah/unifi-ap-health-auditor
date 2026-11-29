@@ -2,7 +2,7 @@
 
 Cross-platform desktop and CLI tool that discovers UniFi access points, audits their hardware, firmware and Wi-Fi health, and gives each AP a keep, monitor or replace verdict with the evidence behind it. Built in Rust, with a native GPUI desktop app.
 
-> **Status:** in development. Milestones M0 and M1 are done, and M2 (LAN discovery) is waiting for its test on a real network: `apaudit refdb show`, `apaudit refdb check` and `apaudit discover` work. There is no audit yet.
+> **Status:** in development. Milestones M0 to M2 are done: `apaudit refdb show`, `apaudit refdb check` and `apaudit discover` (LAN scan on UDP 10001) work. Next is M3 (fixture capture). There is no audit yet.
 
 ## Why
 

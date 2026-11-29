@@ -8,8 +8,7 @@ Read-only audit tool for UniFi access points. It discovers APs, collects health 
 
 ## Status
 
-- Done: M0 Scaffold, M1 Core types and reference DB.
-- In progress: M2 Discovery. The code is done; waiting for the developer's hand test and the redacted fixtures from `apaudit discover --dump`.
+- Done: M0 Scaffold, M1 Core types and reference DB, M2 Discovery.
 - Next: M3 Fixture capture.
 
 Update this section in the same change that finishes a milestone.

@@ -6,7 +6,7 @@ Each item gives the problem and the smallest change proposed. When a milestone s
 
 ## M3 Fixture capture
 
-- **Aliases.** Record what the Integration API `model` field, the legacy API and discovery (`0x0C`, `0x14`, `0x15`; from the M2 hand test) report for each of the four models. Firmware download folders are hints only: `U7PG2` (shared by the AC Pro and AC Lite), `UAL6` (U6 Lite), `G7LR` (U7 Lite). This is also listed under "Assumptions to verify".
+- **Aliases.** Record what the Integration API `model` field and the legacy API report for each of the four models. Discovery cannot supply them: the M2 hand test showed that adopted APs do not answer UDP 10001. Firmware download folders are hints only: `U7PG2` (shared by the AC Pro and AC Lite), `UAL6` (U6 Lite), `G7LR` (U7 Lite). This is also listed under "Assumptions to verify".
 - **Firmware version formats.** Download URLs show builds such as `6.8.2.15592` and `8.8.14.20179`, while the reference DB stores `6.8.2`. Record the exact text each source reports, for the M5 comparison.
 - **`DeviceState` values.** Confirm the ten `state` values against real responses.
 
@@ -30,7 +30,8 @@ Each item gives the problem and the smallest change proposed. When a milestone s
 
 ## M6 Audit command and exports
 
-- **Which discovery TLV fills `ApIdentity.model_raw`.** Discovery reports a platform code (`0x0C`) and a model in `0x14` (v1) or `0x15` (v2). `DiscoveredDevice` keeps all three. Decide in the merge, using the M2 hand-test data (which TLVs each of the four models sends).
+- **Which discovery TLV fills `ApIdentity.model_raw`.** Discovery reports a platform code (`0x0C`) and a model in `0x14` (v1) or `0x15` (v2); `DiscoveredDevice` keeps all three. Adopted APs do not answer discovery (M2 hand test), so this matters only for unadopted devices. Real replies: Protect bridges sent `0x14` = `Unifi-Protect-UAP-Bridge` and `0x0C` = `UFP-UAP-B`; the UniFi OS console sent `0x15` and `0x0C` = `UDMPRO`.
+- **The "Factory default" column of `discover`.** `0x17` is 1 on devices that UniFi Protect manages, even after weeks in service, so "Factory default: Yes" misleads. Rename the column (for example "Adopted by Network: No") or explain it, once the merge knows which devices the controller has adopted.
 - **Show the reference DB model in `discover`.** Once the aliases are known (M3), `apaudit discover` could show the matched SKU through `RefDb::find_model`.
 - **CSV needs firmware.** The CSV row has a firmware column, but `ApAssessment` holds no firmware and `Audit` holds no snapshots. Proposal: add `firmware: Option<FirmwareVersion>` to `ApAssessment`.
 - **`refdb_version` is undefined.** Proposal: the `updated` date of the reference data in force, for example `"2026-11-28"`, plus `bundled` or `override` once M10 adds the override.

@@ -20,7 +20,16 @@ reply before printing it:
 - MAC addresses become `00:00:5e:00:53:NN` (RFC 7042 documentation range).
 - IPv4 addresses become `192.0.2.NN` (RFC 5737 documentation range).
 - Hostnames, ESSIDs and user names become `x` characters.
+- Model, platform and firmware text is kept, but any run of 12 or more hex
+  digits in it becomes `x` characters.
+- Every other record, including every type the parser does not decode,
+  becomes `x` characters.
 
 The same MAC or address gets the same label everywhere in one dump, and every
 length stays the same, so a redacted reply parses the same way as the real
 one. Before committing a file, check by eye that nothing private is left.
+
+## Files
+
+- `unifi-protect-uap-bridge.hex`: 12 UniFi Protect UAP bridges, v1 replies,
+  recorded on the developer's network on 29 November 2026 (M2 hand test).
