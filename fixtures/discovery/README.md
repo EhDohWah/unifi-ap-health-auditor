@@ -33,3 +33,6 @@ one. Before committing a file, check by eye that nothing private is left.
 
 - `unifi-protect-uap-bridge.hex`: 12 UniFi Protect UAP bridges, v1 replies,
   recorded on the developer's network on 29 November 2026 (M2 hand test).
+- `unifi-os-console.hex`: a UniFi OS console (UDM Pro), its v1 and v2
+  (command 9) replies, recorded the same day after the redaction fix. Its
+  port records, remote-access hostname, ID string and UUID are blanked.

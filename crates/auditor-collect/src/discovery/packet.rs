@@ -1319,6 +1319,37 @@ mod tests {
         assert_eq!(keys.len(), 12, "each bridge keeps its own label");
     }
 
+    /// Real replies from a UniFi OS console (UDM Pro) to both probes,
+    /// recorded with `apaudit discover --dump` and redacted.
+    const OS_CONSOLE: &str = include_str!("../../../../fixtures/discovery/unifi-os-console.hex");
+
+    #[test]
+    fn real_console_replies_decode_and_carry_nothing_identifying() {
+        let replies = fixture_replies(OS_CONSOLE);
+        assert_eq!(replies.len(), 2);
+        assert_eq!(replies[0][..2], [0x01, 0x00], "v1 reply");
+        assert_eq!(replies[1][..2], [0x02, 0x09], "v2 reply, command 9");
+        for reply in &replies {
+            let device = parse_reply(reply).unwrap();
+            assert_eq!(device.model_v2.as_deref(), Some("UDMPRO"));
+            assert_eq!(device.platform.as_deref(), Some("UDMPRO"));
+            assert_eq!(device.firmware.as_deref(), Some("6.0.19"));
+            assert_eq!(device.firmware_short.as_deref(), Some("11.0.104"));
+            assert_eq!(device.factory_default, Some(false));
+            assert_eq!(device.ipv4.len(), 5, "one address per network");
+            assert!(device.uptime_sec.is_some());
+            // Port records, remote-access hostname, ID string and UUID: all blanked.
+            let blanked: Vec<u8> = device
+                .unknown
+                .iter()
+                .map(|record| record.tlv_type)
+                .collect();
+            for tlv_type in [0x2f, 0x32, 0x30, 0x20, 0x33] {
+                assert!(blanked.contains(&tlv_type), "{tlv_type:#04x}");
+            }
+        }
+    }
+
     /// Every file in fixtures/discovery/ that ends in .hex: one redacted reply
     /// per line, `#` lines are comments. Passes trivially while there are none.
     #[test]
