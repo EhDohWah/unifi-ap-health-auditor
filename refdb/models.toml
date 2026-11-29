@@ -1,0 +1,107 @@
+# UniFi AP Health Auditor: reference database.
+#
+# What each access point model is, where it stands in Ubiquiti's lifecycle,
+# and its latest firmware. The format and its rules are in docs/SPEC.md,
+# "Reference database". Adding or renaming a key needs a schema_version bump.
+#
+# To maintain: when Ubiquiti ships AP firmware, re-check each model against
+# the pages in its `sources`, edit the values, set that model's `reviewed`
+# date, and set `updated` to the newest `reviewed` date.
+#
+# Lifecycle comes from Ubiquiti's Vintage and Legacy Products page. A model
+# that is not on that page is "supported". None of the models below is on it.
+
+schema_version = 1
+updated = "2026-11-28"
+
+[[model]]
+sku = "UAP-AC-Pro"
+display_name = "UniFi AC Pro"
+aliases = ["AC Pro"]
+wifi_generation = 5
+bands = ["2.4", "5"]
+# Date of the Quick Start Guide and datasheet on the download page.
+launched = "2015-09-02"
+lifecycle = "supported"
+latest_firmware = "6.8.2"
+latest_firmware_date = "2026-02-10"
+uplink_mbps = 1000
+max_power_w = 9.0
+operating_temp_c = [-10, 70]
+advisories = [
+  "Community report: 802.3af/at negotiation failure on aged units. Test on a passive 48 V injector before replacing.",
+]
+sources = [
+  "https://www.ui.com/download/software/uap-ac-pro",
+  "https://techspecs.ui.com/unifi/wifi/uap-ac-pro",
+  "https://help.ui.com/hc/en-us/articles/1500001268521-Ubiquiti-s-Vintage-and-Legacy-Products",
+]
+reviewed = "2026-11-28"
+
+[[model]]
+sku = "UAP-AC-Lite"
+display_name = "UniFi AC Lite"
+aliases = ["AC Lite"]
+wifi_generation = 5
+bands = ["2.4", "5"]
+# Date of the Quick Start Guide and datasheet on the download page.
+launched = "2015-09-02"
+lifecycle = "supported"
+latest_firmware = "6.8.2"
+latest_firmware_date = "2026-02-10"
+uplink_mbps = 1000
+max_power_w = 6.5
+operating_temp_c = [-10, 70]
+sources = [
+  "https://ui.com/download/software/uap-ac-lite",
+  "https://techspecs.ui.com/unifi/wifi/uap-ac-lite",
+  "https://help.ui.com/hc/en-us/articles/1500001268521-Ubiquiti-s-Vintage-and-Legacy-Products",
+]
+reviewed = "2026-11-28"
+
+[[model]]
+sku = "U6-Lite"
+display_name = "UniFi U6 Lite"
+aliases = ["U6 Lite", "UniFi 6 Lite"]
+wifi_generation = 6
+# Wi-Fi 6 on 5 GHz only; the 2.4 GHz radio is Wi-Fi 4 (802.11n).
+bands = ["2.4", "5"]
+# General availability in the Ubiquiti store (archived store page). Early
+# Access units shipped from May 2020.
+launched = "2020-11-13"
+lifecycle = "supported"
+latest_firmware = "6.7.57"
+latest_firmware_date = "2026-09-03"
+uplink_mbps = 1000
+# The tech specs page says 12 W; the 2021 datasheet says 13.5 W.
+max_power_w = 12.0
+operating_temp_c = [-30, 60]
+sources = [
+  "https://www.ui.com/download/software/u6-lite",
+  "https://techspecs.ui.com/unifi/wifi/u6-lite",
+  "https://help.ui.com/hc/en-us/articles/1500001268521-Ubiquiti-s-Vintage-and-Legacy-Products",
+  "https://web.archive.org/web/20201205013435/https://store.ui.com/collections/unifi-network-access-points/products/unifi-ap-6-lite",
+]
+reviewed = "2026-11-28"
+
+[[model]]
+sku = "U7-Lite"
+display_name = "UniFi U7 Lite"
+aliases = ["U7 Lite"]
+wifi_generation = 7
+bands = ["2.4", "5"]
+# Announcement on the Ubiquiti blog. The first firmware followed on 2025-03-03.
+launched = "2025-02-27"
+lifecycle = "supported"
+latest_firmware = "8.8.14"
+latest_firmware_date = "2026-11-12"
+uplink_mbps = 2500
+max_power_w = 13.0
+operating_temp_c = [-30, 40]
+sources = [
+  "https://www.ui.com/download/software/u7-lite",
+  "https://techspecs.ui.com/unifi/wifi/u7-lite",
+  "https://help.ui.com/hc/en-us/articles/1500001268521-Ubiquiti-s-Vintage-and-Legacy-Products",
+  "https://blog.ui.com/article/unifi-7-just-got-even-better",
+]
+reviewed = "2026-11-28"

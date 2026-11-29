@@ -22,7 +22,27 @@ auditor-core = { path = "crates/auditor-core" }
 auditor-collect = { path = "crates/auditor-collect" }
 auditor-store = { path = "crates/auditor-store" }
 
+anyhow = "1.0.105"
+# auditor-core must not read the clock: the workspace default leaves out
+# chrono's "clock" and "now" features, and only auditor-cli adds "now". Cargo
+# merges features across one build, so only a build of auditor-core on its own
+# enforces this: `cargo clippy -p auditor-core`, which CI also runs.
+chrono = { version = "0.4.45", default-features = false, features = ["std", "serde"] }
 clap = { version = "4.6.10", features = ["derive"] }
+# Lists network interfaces with their netmasks for LAN discovery (std cannot).
+if-addrs = "0.15.0"
+# Without the default "tty" feature, comfy-table needs no terminal crate.
+comfy-table = { version = "8.0.1", default-features = false }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+thiserror = "2.0.21"
+toml = "1.2.3"
+# rt: the CLI's single-threaded runtime. net: UDP sockets. time: timeouts.
+tokio = { version = "1.54.1", features = ["rt", "net", "time"] }
+uuid = { version = "1.29.3", features = ["serde"] }
+
+# Test-only crates (approved in docs/SPEC.md, Testing).
+proptest = { version = "1.12.0", default-features = false, features = ["std"] }
 
 # Project rules from CLAUDE.md, enforced by the compiler and clippy.
 # clippy.toml allows unwrap and expect inside tests.

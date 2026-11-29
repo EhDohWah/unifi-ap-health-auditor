@@ -10,6 +10,12 @@ publish.workspace = true
 
 [dependencies]
 auditor-core.workspace = true
+if-addrs.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
 
 [lints]
 workspace = true

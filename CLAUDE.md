@@ -3,12 +3,13 @@
 Read-only audit tool for UniFi access points. It discovers APs, collects health signals and gives each AP a Keep, Monitor or Replace verdict with the evidence behind it. Rust workspace: the `apaudit` CLI first, a native GPUI desktop app later.
 
 - Spec, and source of truth: `docs/SPEC.md`. Read it before planning a milestone.
+- Open spec questions, grouped by milestone: `docs/SPEC-ISSUES.md`. Check the current milestone's section when planning.
 - Session prompts: `docs/PROMPT.md`.
 
 ## Status
 
-- Done: M0 Scaffold.
-- Next: M1 Core types and reference DB.
+- Done: M0 Scaffold, M1 Core types and reference DB, M2 Discovery.
+- Next: M3 Fixture capture.
 
 Update this section in the same change that finishes a milestone.
 
@@ -20,9 +21,9 @@ crates/auditor-collect  discovery, API clients, SSH collector. The only crate th
 crates/auditor-store    SQLite history, keychain. The only crate that writes to disk.
 crates/auditor-cli      the `apaudit` binary. No business logic.
 apps/desktop            GPUI desktop app (from M9). No business logic.
-refdb/                  reference DB and scoring TOML (from M1)
+refdb/                  reference DB models.toml (from M1), scoring.toml (from M5)
 fixtures/               redacted recorded responses and packets (from M2)
-docs/                   SPEC.md, PROMPT.md
+docs/                   SPEC.md, SPEC-ISSUES.md, PROMPT.md
 ```
 
 - `auditor-core` depends on no other workspace crate.
@@ -33,10 +34,11 @@ docs/                   SPEC.md, PROMPT.md
 
 - cargo fmt --check
 - cargo clippy --all-targets -- -D warnings
+- cargo clippy -p auditor-core --all-targets -- -D warnings (core alone, where chrono has no clock)
 - cargo test
 - cargo run -p auditor-cli -- <args>
 
-Before saying a milestone is done, run the first three and show their output. Never claim something works without running it.
+Before saying a milestone is done, run the first four and show their output. Never claim something works without running it.
 
 ## Branches and commits
 
@@ -49,7 +51,7 @@ Before saying a milestone is done, run the first three and show their output. Ne
 
 ## Rules
 
-- Read-only: HTTP GET only (one legacy login POST, in its own function). SSH commands from the allowlist enum only. Never call adopt, remove, restart, upgrade, set-inform or any other action.
+- Read-only: HTTP GET only (one legacy login POST, in its own function). SSH commands from the allowlist enum only. UDP: only the two fixed discovery probes from the `Probe` enum. Never call adopt, remove, restart, upgrade, set-inform or any other action.
 - No unwrap or expect outside tests. No unsafe. The workspace lints in `Cargo.toml` enforce this; `clippy.toml` allows unwrap and expect in tests only. Never relax these lints.
 - Treat every byte from the network as untrusted: cap sizes, check bounds, never panic on bad input.
 - No secrets, real MACs, serials or IPs in code, logs, fixtures or commits.
