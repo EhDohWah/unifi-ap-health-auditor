@@ -2,8 +2,9 @@
 //!
 //! This file parses the command line, prints what a command returns, and
 //! turns the result into an exit code. The work happens in the library
-//! crates; `refdb_cmd` only formats output.
+//! crates; `discover_cmd` and `refdb_cmd` only run them and format output.
 
+mod discover_cmd;
 mod refdb_cmd;
 
 use std::io::Write;
@@ -28,6 +29,8 @@ struct Cli {
 
 #[derive(Debug, Subcommand)]
 enum Command {
+    /// Find UniFi devices on this computer's networks (UDP port 10001).
+    Discover(discover_cmd::DiscoverArgs),
     /// Show or check the reference data about AP models.
     #[command(subcommand)]
     Refdb(RefdbCommand),
@@ -87,6 +90,7 @@ fn usage_exit_code(error: &clap::Error) -> u8 {
 
 fn run(cli: Cli) -> anyhow::Result<Output> {
     match cli.command {
+        Command::Discover(args) => discover_cmd::discover(&args),
         Command::Refdb(RefdbCommand::Show) => refdb_cmd::show(),
         Command::Refdb(RefdbCommand::Check) => refdb_cmd::check(today()),
     }
@@ -133,6 +137,60 @@ mod tests {
         assert!(matches!(cli.command, Command::Refdb(RefdbCommand::Show)));
         let cli = Cli::try_parse_from(["apaudit", "refdb", "check"]).unwrap();
         assert!(matches!(cli.command, Command::Refdb(RefdbCommand::Check)));
+    }
+
+    #[test]
+    fn discover_options_parse() {
+        let cli = Cli::try_parse_from(["apaudit", "discover"]).unwrap();
+        let Command::Discover(args) = cli.command else {
+            panic!("expected discover");
+        };
+        assert_eq!(args.timeout, 3);
+        assert!(args.interfaces.is_empty());
+        assert!(!args.dump);
+
+        let cli = Cli::try_parse_from([
+            "apaudit",
+            "discover",
+            "--timeout",
+            "30",
+            "--interface",
+            "Ethernet",
+            "--interface",
+            "Wi-Fi",
+            "--dump",
+        ])
+        .unwrap();
+        let Command::Discover(args) = cli.command else {
+            panic!("expected discover");
+        };
+        assert_eq!(args.timeout, 30);
+        assert_eq!(args.interfaces, ["Ethernet", "Wi-Fi"]);
+        assert!(args.dump);
+    }
+
+    #[test]
+    fn a_timeout_outside_1_to_30_seconds_exits_1() {
+        for bad in ["0", "31", "-1", "three"] {
+            assert_eq!(
+                exit_code_for(&["apaudit", "discover", "--timeout", bad]),
+                1,
+                "{bad}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_dump_option_is_hidden_from_help() {
+        let mut command = Cli::command();
+        let help = command
+            .find_subcommand_mut("discover")
+            .unwrap()
+            .render_help()
+            .to_string();
+        assert!(help.contains("--timeout"));
+        assert!(help.contains("--interface"));
+        assert!(!help.contains("--dump"));
     }
 
     #[test]

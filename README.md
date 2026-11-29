@@ -2,7 +2,7 @@
 
 Cross-platform desktop and CLI tool that discovers UniFi access points, audits their hardware, firmware and Wi-Fi health, and gives each AP a keep, monitor or replace verdict with the evidence behind it. Built in Rust, with a native GPUI desktop app.
 
-> **Status:** in development. Milestones M0 and M1 are done: `apaudit refdb show` and `apaudit refdb check` work. Next is M2 (LAN discovery). There is no audit yet.
+> **Status:** in development. Milestones M0 to M2 are done: `apaudit refdb show`, `apaudit refdb check` and `apaudit discover` (LAN scan on UDP 10001) work. Next is M3 (fixture capture). There is no audit yet.
 
 ## Why
 
@@ -28,7 +28,7 @@ First target models: UAP-AC-Pro, UAP-AC-Lite, U6 Lite and U7 Lite.
 
 ## Safety
 
-The tool is read-only by design. It sends only HTTP GET requests (plus one login request for the legacy API), runs only a fixed list of read-only SSH commands, and never adopts, reboots, upgrades or reconfigures a device. Credentials are kept in the OS keychain, never in files.
+The tool is read-only by design. It sends only HTTP GET requests (plus one login request for the legacy API) and two fixed discovery probes on UDP port 10001, runs only a fixed list of read-only SSH commands, and never adopts, reboots, upgrades or reconfigures a device. Credentials are kept in the OS keychain, never in files.
 
 ## Building
 
@@ -44,6 +44,10 @@ cargo run -p auditor-cli -- --help
 
 ```bash
 cargo run -p auditor-cli -- refdb show
+```
+
+```bash
+cargo run -p auditor-cli -- discover
 ```
 
 Checks that CI runs on every push and pull request:

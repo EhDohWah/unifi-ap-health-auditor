@@ -15,6 +15,7 @@
 //! - [`mac`]: MAC addresses, the key for an access point everywhere.
 //! - [`snapshot`]: what the collectors report about one AP.
 //! - [`check_id`]: the identifiers of the health checks.
+//! - [`discovery`]: what LAN discovery learns about a device.
 //! - [`assessment`]: findings, scores, verdicts and the audit record.
 //! - [`refdb`]: the reference database of AP models.
 //!
@@ -23,6 +24,7 @@
 
 pub mod assessment;
 pub mod check_id;
+pub mod discovery;
 pub mod mac;
 pub mod refdb;
 pub mod snapshot;
